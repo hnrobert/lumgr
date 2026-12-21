@@ -40,14 +40,20 @@ type App struct {
 }
 
 type ViewData struct {
-	Authed      bool
-	Username    string
-	Admin       bool
-	HideNav     bool
-	RegMode     string
-	Flash       string
-	FlashKind   string // ok|err|""
-	CurrentPage string // template sets the logical current page for nav highlighting
+	Authed   bool
+	Username string
+	Admin    bool
+	HideNav  bool
+	RegMode  string
+	Flash    string
+	// SSH login policy: SSHAuthPubkey enables the public key field on user
+	// creation; SSHKeyRequired marks it mandatory (password login disabled).
+	SSHAuthPubkey   bool
+	SSHKeyRequired  bool
+	SSHAuthPassword bool
+	SSHAuthError    string
+	FlashKind       string // ok|err|""
+	CurrentPage     string // template sets the logical current page for nav highlighting
 
 	// show/hide helpers
 	ShowSaveAll bool // true when page should display a global "Save all" action
@@ -315,6 +321,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/admin/invites/create", a.requireAdmin(a.handleAdminInvitesCreate))
 	mux.HandleFunc("/admin/invites/delete", a.requireAdmin(a.handleAdminInvitesDelete))
 	mux.HandleFunc("/admin/settings/registration", a.requireAdmin(a.handleAdminRegistrationMode))
+	mux.HandleFunc("/admin/settings/ssh_auth", a.requireAdmin(a.handleAdminSSHAuth))
 	mux.HandleFunc("/admin/lumgr_settings", a.requireAdmin(a.handleAdminLumgrSettings))
 	mux.HandleFunc("/admin/resources", a.requireAdmin(a.handleAdminResources))
 	mux.HandleFunc("/admin/resources/config", a.requireAdmin(a.handleAdminResourcesConfig))

@@ -51,6 +51,7 @@ internal/
   ├── logger/               # Structured logging
   ├── server/               # HTTP layer: handlers, middleware, templates
    ├── resmon/               # System resource collector + history store (prefers /host/proc, falls back to /proc)
+  ├── sshd/                 # Host sshd login policy (pubkey/password) + reload of host sshd via nsenter
   ├── usercmd/              # Wrapper for shell commands (useradd, usermod, etc.)
   ├── usermgr/              # Core business logic: passwd/shadow/group parsers
   └── hostfs/               # Host filesystem access abstraction
@@ -118,6 +119,12 @@ Configured via `internal/config/store.go`:
 - **closed** (default): Only admins can create users (referred to as "Admin Only" in UI)
 - **open**: Anyone can register; configurable default groups
 - **invite**: Registration requires valid invite code with expiration/usage limits
+
+### SSH Login Methods
+
+`config.json` → `ssh_auth` (`pubkey`, `password`): admin-selected sshd policy, applied by `internal/sshd` to the host
+sshd config and reloaded (`nsenter` into host namespaces; needs `pid: host` + `SYS_ADMIN`). `ssh_auth_error` holds
+the last apply failure. When pubkey is on, user creation forms show a public key field; when password is off, it is required.
 
 ## Template System
 

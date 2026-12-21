@@ -87,6 +87,27 @@ func LoadUserSettings(username string) (UserSettings, error) {
 	return st, nil
 }
 
+// installAuthorizedKeys writes pubkey text to ~/.ssh/authorized_keys for the
+// user, creating ~/.ssh if needed.
+func installAuthorizedKeys(username, pubkey string) error {
+	e, err := lookupUser(username)
+	if err != nil {
+		return err
+	}
+
+	sshDir := filepath.Join(e.Home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0700); err != nil {
+		return err
+	}
+	_ = os.Chown(sshDir, e.UID, e.GID)
+
+	akPath := filepath.Join(sshDir, "authorized_keys")
+	if err := os.WriteFile(akPath, []byte(strings.TrimSpace(pubkey)+"\n"), 0600); err != nil {
+		return err
+	}
+	return os.Chown(akPath, e.UID, e.GID)
+}
+
 func SaveUserSettings(username string, st UserSettings) error {
 	e, err := lookupUser(username)
 	if err != nil {

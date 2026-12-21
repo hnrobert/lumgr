@@ -135,6 +135,17 @@ Configure in the web UI under Admin settings:
 - **Open** - Anyone can register (with optional default group assignment)
 - **Invite** - Registration requires a valid invite code with group presets
 
+### SSH Login Methods
+
+Admins choose which SSH login methods the host accepts under **Admin → Lumgr Settings → SSH Login Methods**:
+
+- **Public key login** / **Password login** can be toggled independently; at least one must stay enabled
+- Saving updates the host `sshd` configuration (a managed block in `/etc/ssh/sshd_config.d/00-lumgr.conf`, or in `sshd_config` when drop-ins are not used) and reloads `sshd`
+- When public key login is enabled, registration and admin user creation offer an SSH public key field that is written to `~/.ssh/authorized_keys`
+- When password login is disabled (public key only), the public key is required when creating a user
+
+This only affects SSH. The lumgr web login and `sudo` always use the account password. It requires the container options from `docker-compose.yml`: `pid: host`, `cap_add: [SYS_ADMIN]`, and the `/etc/ssh` volume. If lumgr cannot reach the host sshd, the setting is kept and the page shows the error; saving again retries.
+
 ## Security Considerations
 
 1. **Host Filesystem Access** - lumgr has direct access to `/etc/passwd`, `/etc/shadow`, `/etc/group`, and `/home`
