@@ -2,7 +2,9 @@
 {{define "content"}}
 <div class="card" style="max-width:520px; margin: 40px auto;">
   <h2 style="margin:0 0 6px;">Login</h2>
-  <div class="muted" style="margin-bottom: 14px;">Authenticate with your host Linux username and password.</div>
+  <div class="muted" style="margin-bottom: 14px;">Sign in with your host Linux username and password, or with a
+    passkey.</div>
+  <div id="pkMsg" class="flash err" hidden style="margin: 0 0 14px;"></div>
   <form method="post" action="/login">
     <label>Username</label>
     <input name="username" autocomplete="username" required />
@@ -17,8 +19,41 @@
       {{else}}
       <div style="flex:1; min-width:0"></div>
       {{end}}
-      <div style="flex:0 0 auto"><button class="btn primary" type="submit">Sign in</button></div>
+      <div style="flex:0 0 auto; display:flex; gap:8px;">
+        <button class="btn" type="button" id="passkeyLogin" style="white-space:nowrap;">Use passkey</button>
+        <button class="btn primary" type="submit">Sign in</button>
+      </div>
     </div>
   </form>
+  <div id="pkHint" class="muted" hidden style="font-size:12px; margin-top:10px;">Passkey login needs HTTPS.</div>
 </div>
+<script src="/assets/passkey.js"></script>
+<script>
+  (function () {
+    var btn = document.getElementById('passkeyLogin');
+    var msg = document.getElementById('pkMsg');
+    if (!btn) return;
+
+    if (!window.lumgrPasskey.supported()) {
+      btn.hidden = true;
+      document.getElementById('pkHint').hidden = false;
+      return;
+    }
+
+    btn.addEventListener('click', function () {
+      var user = document.querySelector('form input[name=username]');
+      var username = user ? user.value.trim() : '';
+      msg.hidden = true;
+      if (!username) {
+        window.lumgrPasskey.report(msg, new Error('Enter your username first.'));
+        if (user) user.focus();
+        return;
+      }
+      btn.disabled = true;
+      window.lumgrPasskey.get('/login/passkey/begin', '/login/passkey/finish', { username: username })
+        .then(function (r) { window.location.href = r.redirect || '/'; })
+        .catch(function (e) { window.lumgrPasskey.report(msg, e); btn.disabled = false; });
+    });
+  })();
+</script>
 {{end}}

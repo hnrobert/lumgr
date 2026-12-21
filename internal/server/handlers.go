@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -258,6 +259,12 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	password := r.Form.Get("password")
 	if username == "" || password == "" {
 		a.renderPage(w, "login", &ViewData{HideNav: true, RegMode: string(cfg.RegistrationMode), Flash: "Username and password are required.", FlashKind: "err"})
+		return
+	}
+	if profile, _ := a.passkeys.Load(username); !profile.AllowPassword() {
+		// Same message as a wrong password: do not reveal the account's policy.
+		logger.Info("Rejected password login for user %s (disabled) from %s", username, remoteIP(r))
+		a.renderPage(w, "login", &ViewData{HideNav: true, RegMode: string(cfg.RegistrationMode), Flash: auth.HumanAuthError(auth.ErrInvalidCredentials), FlashKind: "err"})
 		return
 	}
 	if err := auth.VerifyPassword(username, password); err != nil {
@@ -977,6 +984,34 @@ func (a *App) handleSettingsFilesystem(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, "settings_filesystem", data)
 }
 
+// PasskeyRow is one passkey shown on the Security settings page.
+type PasskeyRow struct {
+	ID        string
+	Name      string
+	CreatedAt time.Time
+	LastUsed  time.Time
+}
+
+// applyPasskeys loads the user's passkeys and password-login choice.
+func (a *App) applyPasskeys(data *ViewData, username string) {
+	profile, err := a.passkeys.Load(username)
+	if err != nil {
+		data.PasswordLoginAllowed = true
+		data.FlashKind = "err"
+		data.Flash = "Could not load your passkeys. Check server logs."
+		return
+	}
+	data.PasswordLoginAllowed = profile.AllowPassword()
+	for _, c := range profile.Credentials {
+		data.Passkeys = append(data.Passkeys, PasskeyRow{
+			ID:        base64.RawURLEncoding.EncodeToString(c.ID),
+			Name:      c.Name,
+			CreatedAt: c.CreatedAt,
+			LastUsed:  c.LastUsedAt,
+		})
+	}
+}
+
 func (a *App) handleSettingsSecurity(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -985,9 +1020,32 @@ func (a *App) handleSettingsSecurity(w http.ResponseWriter, r *http.Request) {
 	data := a.buildSettingsData(r)
 	// single modify card only -> do not show global Save all
 	data.ShowSaveAll = false
+	a.applyPasskeys(data, usernameFrom(r))
 	if r.URL.Query().Get("pwok") == "1" {
 		data.Flash = "Password updated."
 		data.FlashKind = "ok"
+	}
+	if v := r.URL.Query().Get("pkok"); v != "" {
+		data.FlashKind = "ok"
+		switch v {
+		case "passkey":
+			data.Flash = "Passkey added."
+		case "del":
+			data.Flash = "Passkey removed."
+		default:
+			data.Flash = "Login methods updated."
+		}
+	}
+	if code := r.URL.Query().Get("pkerr"); code != "" {
+		data.FlashKind = "err"
+		switch code {
+		case "nopasskey":
+			data.Flash = "Add a passkey before disabling password login."
+		case "last":
+			data.Flash = "Re-enable password login before removing your last passkey."
+		default:
+			data.Flash = "Passkey update failed. Check server logs."
+		}
 	}
 	if code := r.URL.Query().Get("pwerr"); code != "" {
 		data.FlashKind = "err"
@@ -1921,6 +1979,12 @@ func (a *App) handleAdminUserEdit(w http.ResponseWriter, r *http.Request) {
 	data.PermUmaskFormAction = "/admin/users/umask"
 	data.PermUmaskValue = data.EditUser.Umask
 	data.PermSubmitLabel = "Apply Recursive Chmod"
+
+	data.EditUser.PasswordLoginAllowed = true
+	if profile, err := a.passkeys.Load(username); err == nil {
+		data.EditUser.PasskeyCount = len(profile.Credentials)
+		data.EditUser.PasswordLoginAllowed = profile.AllowPassword()
+	}
 
 	a.renderPage(w, "admin_user_edit", data)
 }

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `lumgr` is a containerized Linux User Manager - a web-based interface for managing users, groups, permissions, and SSH keys on Linux systems. It runs as a Docker container with direct access to host system files (`/etc/passwd`, `/etc/shadow`, `/etc/group`, `/home`).
 
-- **Language**: Go 1.22+ (go.mod specifies 1.22)
+- **Language**: Go 1.23+ (go.mod specifies 1.23, required by `go-webauthn/webauthn`)
 - **Framework**: Standard library `net/http` (no external web framework)
 - **Default Port**: 14392
 - **Key Dependencies**: `github.com/golang-jwt/jwt/v5`, `github.com/GehirnInc/crypt` (SHA-512 passwords), `github.com/creack/pty` (terminal handling)
@@ -37,6 +37,7 @@ make restart-docker   # Rebuild and restart
 |----------|---------|-------------|
 | `LUMGR_LISTEN` | `:14392` | HTTP listen address |
 | `LUMGR_JWT_SECRET` | (ephemeral) | JWT signing secret - set for persistent sessions |
+| `LUMGR_RP_ID` | request hostname | WebAuthn relying party ID for passkeys |
 
 ## Architecture Overview
 
@@ -46,6 +47,7 @@ The codebase follows a clean layered architecture:
 cmd/lumgrd/main.go          # Entry point
 internal/
   ├── auth/                 # JWT tokens, password hashing, sudo verification
+  ├── passkey/              # Per-user WebAuthn credentials + password-login choice (JSON store)
   ├── config/               # JSON config persistence (registration mode, default groups)
   ├── invite/               # Invitation system with expiration and usage limits
   ├── logger/               # Structured logging
@@ -80,12 +82,20 @@ internal/
    - JWT tokens with HS256, stored in HTTP-only cookies
    - Cookie auth or `Authorization: Bearer <token>` header
    - Admin status determined by `usermgr.IsAdmin()` (sudo/wheel group membership)
+   - Passkey (WebAuthn) login in `internal/server/passkey.go`: `/login/passkey/{begin,finish}`,
+     `/settings/passkeys/{begin,finish,delete}`, `/settings/security/password_login`; ceremony state lives in an
+     in-memory single-use cache keyed by the `lumgr_token_pk` cookie. The library's `SessionData.Expires` is only
+     the browser timeout, so the cache tracks its own deadline.
+   - Per-user sign-in rules (`lumgr_data/passkeys/<username>.json`, mode 0600): a user cannot disable password login
+     without a passkey, nor delete the last passkey while password login is disabled; admins can override at
+     `/admin/users/password_login`. `cmd/lumgrd/main.go` exempts this directory from its world-writable chmod.
 
 5. **Data Persistence**
    - `lumgr_data/config.json` - Registration mode and default groups
    - `lumgr_data/invites.json` - Invitation codes
    - `lumgr_data/resmon_history/` - Persisted resmon history directory with daily files (`YYYY-MM-DD.json`) when resource monitoring is enabled
    - Settings per user in `lumgr_data/settings/<username>.json`
+   - `lumgr_data/passkeys/<username>.json` - Per-user passkeys and password-login choice
 
 ## Important Constants and Thresholds
 
