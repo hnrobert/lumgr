@@ -123,7 +123,7 @@ Configured via `internal/config/store.go`:
 ### SSH Login Methods
 
 `config.json` → `ssh_auth` (`pubkey`, `password`): admin-selected sshd policy, applied by `internal/sshd` to the host
-sshd config and reloaded (`nsenter` into host namespaces; needs `pid: host` + `SYS_ADMIN`). `ssh_auth_error` holds
+sshd config and reloaded (`nsenter` into host namespaces; needs `pid: host`, `SYS_ADMIN` + `SYS_PTRACE`, and `apparmor=unconfined`). `ssh_auth_error` holds
 the last apply failure. When pubkey is on, user creation forms show a public key field; when password is off, it is required.
 
 ## Template System

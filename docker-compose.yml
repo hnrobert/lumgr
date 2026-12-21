@@ -25,4 +25,8 @@ services:
     pid: host
     cap_add:
       - SYS_ADMIN
+      - SYS_PTRACE
+    # The default AppArmor profile (Ubuntu) blocks entering host namespaces.
+    security_opt:
+      - apparmor=unconfined
     restart: always

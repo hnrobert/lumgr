@@ -144,7 +144,7 @@ Admins choose which SSH login methods the host accepts under **Admin → Lumgr S
 - When public key login is enabled, registration and admin user creation offer an SSH public key field that is written to `~/.ssh/authorized_keys`
 - When password login is disabled (public key only), the public key is required when creating a user
 
-This only affects SSH. The lumgr web login and `sudo` always use the account password. It requires the container options from `docker-compose.yml`: `pid: host`, `cap_add: [SYS_ADMIN]`, and the `/etc/ssh` volume. If lumgr cannot reach the host sshd, the setting is kept and the page shows the error; saving again retries.
+This only affects SSH. The lumgr web login and `sudo` always use the account password. It requires the container options from `docker-compose.yml`: `pid: host`, `cap_add: [SYS_ADMIN, SYS_PTRACE]`, `security_opt: [apparmor=unconfined]` (the default AppArmor profile on Ubuntu blocks entering host namespaces), and the `/etc/ssh` volume. If lumgr cannot reach the host sshd, the setting is kept and the page shows the error; saving again retries.
 
 ## Security Considerations
 
