@@ -84,7 +84,8 @@ internal/
    - Admin status determined by `usermgr.IsAdmin()` (sudo/wheel group membership)
    - Passkey (WebAuthn) login in `internal/server/passkey.go`: `/login/passkey/{begin,finish}`,
      `/settings/passkeys/{begin,finish,delete}`, `/settings/security/password_login`; ceremony state lives in an
-     in-memory single-use cache keyed by the `lumgr_token_pk` cookie. The library's `SessionData.Expires` is only
+     in-memory single-use cache keyed by the `lumgr_token_pk` cookie. Login is usernameless (discoverable
+     credentials): registration requires a resident key and login maps the user handle back via `passkey.Store.FindByID`. The library's `SessionData.Expires` is only
      the browser timeout, so the cache tracks its own deadline.
    - Per-user sign-in rules (`lumgr_data/passkeys/<username>.json`, mode 0600): a user cannot disable password login
      without a passkey, nor delete the last passkey while password login is disabled; admins can override at

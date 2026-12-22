@@ -81,6 +81,7 @@
         "usercmd",
         "usermgr",
         "usermod",
+        "usernameless",
         "utime",
         "vmrss",
         "webauthn",

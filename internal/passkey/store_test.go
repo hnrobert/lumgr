@@ -113,3 +113,36 @@ func TestStoreRejectsBadUsernames(t *testing.T) {
 		t.Fatalf("unexpected files written: %d", len(ents))
 	}
 }
+
+func TestStoreFindByID(t *testing.T) {
+	s := NewStore(filepath.Join(t.TempDir(), "passkeys"))
+	alice := Profile{Credentials: []Credential{{ID: []byte("key-1"), Name: "yubi"}}}
+	if err := s.Save("alice", alice); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("bob", Profile{}); err != nil {
+		t.Fatal(err)
+	}
+	// Unrelated and corrupt files must not break the lookup.
+	if err := os.WriteFile(filepath.Join(s.dir, "notes.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, "carol.json"), []byte("{not json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	stored, _ := s.Load("alice")
+	name, p, err := s.FindByID(stored.ID)
+	if err != nil || name != "alice" || len(p.Credentials) != 1 || p.Name != "alice" || !equal(p.ID, stored.ID) {
+		t.Fatalf("FindByID: name=%q err=%v profile=%+v", name, err, p)
+	}
+	for _, id := range [][]byte{nil, []byte("no-such-handle")} {
+		if _, _, err := s.FindByID(id); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("FindByID(%q): err = %v, want ErrNotFound", id, err)
+		}
+	}
+	empty := NewStore(filepath.Join(t.TempDir(), "missing"))
+	if _, _, err := empty.FindByID([]byte("x")); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("FindByID on missing dir: err = %v", err)
+	}
+}

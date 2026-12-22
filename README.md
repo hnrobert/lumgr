@@ -20,7 +20,7 @@ A modern, containerized web-based user management interface for Linux systems. M
 - **Group Assignment** - Add/remove users from groups including sudo/wheel for admin privileges
 - **Shell Configuration** - Select from available shells detected from `/etc/shells`
 - **SSH Key Management** - Generate SSH key pairs, change key passphrases, export public keys, and manage `~/.ssh/authorized_keys` directly from the web UI
-- **Passkey Login** - Sign in to the web UI with a passkey; each user decides whether password login stays enabled
+- **Passkey Login** - Sign in to the web UI with a passkey, no username needed; each user decides whether password login stays enabled
 - **Git Configuration** - Set user.name, user.email, and signing key in `~/.gitconfig`
 - **Ubuntu Desktop Support** - Automatically adds necessary groups for desktop login on Ubuntu systems
 
@@ -153,8 +153,8 @@ This only affects SSH. The lumgr web login and `sudo` always use the account pas
 
 Users manage their sign-in methods under **Settings → Security**:
 
-- **Add a passkey** - registers a WebAuthn credential (fingerprint, face, security key or phone); a passkey can then be
-  used to sign in instead of a password
+- **Add a passkey** - registers a WebAuthn credential (fingerprint, face, security key or phone); signing in then
+  needs no username, so add one while you are still able to sign in with your password
 - **Allow password login** - each user chooses whether their password may sign them in to lumgr
 
 To avoid lockouts, a user always keeps at least one way in: password login can only be disabled once a passkey is

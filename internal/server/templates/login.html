@@ -2,9 +2,16 @@
 {{define "content"}}
 <div class="card" style="max-width:520px; margin: 40px auto;">
   <h2 style="margin:0 0 6px;">Login</h2>
-  <div class="muted" style="margin-bottom: 14px;">Sign in with your host Linux username and password, or with a
-    passkey.</div>
-  <div id="pkMsg" class="flash err" hidden style="margin: 0 0 14px;"></div>
+  <div class="muted" style="margin-bottom: 14px;">Sign in with a passkey, or with your host Linux username and
+    password.</div>
+  <button class="btn" type="button" id="passkeyLogin" style="width:100%; justify-content:center;">Sign in with a
+    passkey</button>
+  <div id="pkMsg" class="flash err" hidden style="margin: 10px 0 0;"></div>
+  <div id="pkHint" class="muted" hidden style="font-size:12px; margin-top:8px;">Passkey login needs HTTPS.</div>
+  <div class="muted" style="display:flex; align-items:center; gap:10px; margin: 14px 0;">
+    <span style="flex:1; height:1px; background: rgba(255,255,255,0.1);"></span>or<span
+      style="flex:1; height:1px; background: rgba(255,255,255,0.1);"></span>
+  </div>
   <form method="post" action="/login">
     <label>Username</label>
     <input name="username" autocomplete="username" required />
@@ -19,13 +26,9 @@
       {{else}}
       <div style="flex:1; min-width:0"></div>
       {{end}}
-      <div style="flex:0 0 auto; display:flex; gap:8px;">
-        <button class="btn" type="button" id="passkeyLogin" style="white-space:nowrap;">Use passkey</button>
-        <button class="btn primary" type="submit">Sign in</button>
-      </div>
+      <div style="flex:0 0 auto"><button class="btn primary" type="submit">Sign in</button></div>
     </div>
   </form>
-  <div id="pkHint" class="muted" hidden style="font-size:12px; margin-top:10px;">Passkey login needs HTTPS.</div>
 </div>
 <script src="/assets/passkey.js"></script>
 <script>
@@ -41,16 +44,10 @@
     }
 
     btn.addEventListener('click', function () {
-      var user = document.querySelector('form input[name=username]');
-      var username = user ? user.value.trim() : '';
       msg.hidden = true;
-      if (!username) {
-        window.lumgrPasskey.report(msg, new Error('Enter your username first.'));
-        if (user) user.focus();
-        return;
-      }
       btn.disabled = true;
-      window.lumgrPasskey.get('/login/passkey/begin', '/login/passkey/finish', { username: username })
+      // No username: the authenticator lists the passkeys saved for this site.
+      window.lumgrPasskey.get('/login/passkey/begin', '/login/passkey/finish', {})
         .then(function (r) { window.location.href = r.redirect || '/'; })
         .catch(function (e) { window.lumgrPasskey.report(msg, e); btn.disabled = false; });
     });

@@ -292,8 +292,9 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 		t.Fatalf("password login with password disabled: %d", rec.Code)
 	}
 
-	// Passkey login succeeds and issues a session.
-	rec = postJSON(h, nil, "/login/passkey/begin", map[string]string{"username": "alice"})
+	// Passkey login succeeds and issues a session, without a username: the
+	// authenticator names the account through its user handle.
+	rec = postJSON(h, nil, "/login/passkey/begin", nil)
 	challenge, pk = optionsChallenge(t, rec)
 	rec = postJSON(h, []*http.Cookie{pk}, "/login/passkey/finish", authn.assertion(challenge, testOrigin, profile.ID))
 	if rec.Code != http.StatusOK {
@@ -321,13 +322,13 @@ func TestPasskeyLoginRejections(t *testing.T) {
 	alice := sessionCookie(t, a, "alice", false)
 	authn := registerPasskey(t, h, alice)
 	profile, _ := a.passkeys.Load("alice")
-	if err := a.passkeys.Save("bob", passkey.Profile{}); err != nil {
-		t.Fatal(err)
-	}
 
-	// begin starts a login ceremony for a user and returns its challenge and cookie.
-	begin := func(username string) ([]byte, *http.Cookie) {
-		rec := postJSON(h, nil, "/login/passkey/begin", map[string]string{"username": username})
+	// begin starts a login ceremony and returns its challenge and cookie.
+	begin := func() ([]byte, *http.Cookie) {
+		rec := postJSON(h, nil, "/login/passkey/begin", nil)
+		if strings.Contains(rec.Body.String(), "allowCredentials") {
+			t.Fatalf("usernameless login must not name credentials: %s", rec.Body.String())
+		}
 		return optionsChallenge(t, rec)
 	}
 	// finish completes a ceremony and returns the status and whether a session was issued.
@@ -341,16 +342,16 @@ func TestPasskeyLoginRejections(t *testing.T) {
 		}
 		return rec.Code, issued
 	}
+	expectRejected := func(name string, code int, issued bool) {
+		t.Helper()
+		// 400 = no ceremony to finish, 403 = ceremony refused.
+		if (code != http.StatusForbidden && code != http.StatusBadRequest) || issued {
+			t.Fatalf("case %q: HTTP %d issued=%v, want a rejection without session", name, code, issued)
+		}
+	}
 	signed := func(challenge []byte) map[string]interface{} {
 		return authn.assertion(challenge, testOrigin, profile.ID)
 	}
-
-	// Valid assertion as a baseline.
-	challenge, pk := begin("alice")
-	if code, _ := finish(pk, signed(challenge)); code != http.StatusOK {
-		t.Fatalf("baseline login: HTTP %d", code)
-	}
-
 	tampered := func(challenge []byte) map[string]interface{} {
 		bad := signed(challenge)
 		sig, _ := base64.RawURLEncoding.DecodeString(bad["response"].(map[string]interface{})["signature"].(string))
@@ -358,41 +359,67 @@ func TestPasskeyLoginRejections(t *testing.T) {
 		bad["response"].(map[string]interface{})["signature"] = b64(sig)
 		return bad
 	}
+	unknownHandle := func(challenge []byte) map[string]interface{} {
+		other, _ := passkey.NewID()
+		return authn.assertion(challenge, testOrigin, other)
+	}
+	noHandle := func(challenge []byte) map[string]interface{} {
+		bad := signed(challenge)
+		bad["response"].(map[string]interface{})["userHandle"] = nil
+		return bad
+	}
 	wrongOrigin := func(challenge []byte) map[string]interface{} {
 		return authn.assertion(challenge, "https://evil.example", profile.ID)
 	}
 
+	// Valid assertion as a baseline.
+	challenge, pk := begin()
+	if code, _ := finish(pk, signed(challenge)); code != http.StatusOK {
+		t.Fatalf("baseline login: HTTP %d", code)
+	}
+
 	cases := []struct {
 		name   string
-		user   string
 		cookie bool
 		make   func(challenge []byte) map[string]interface{}
 	}{
-		{"wrong origin", "alice", true, wrongOrigin},
-		{"no ceremony cookie", "alice", false, signed},
-		{"unknown user", "nobody", true, signed},
-		{"user without passkeys", "bob", true, signed},
-		{"tampered signature", "alice", true, tampered},
+		{"wrong origin", true, wrongOrigin},
+		{"no ceremony cookie", false, signed},
+		{"unknown user handle", true, unknownHandle},
+		{"missing user handle", true, noHandle},
+		{"tampered signature", true, tampered},
 	}
 	for _, c := range cases {
-		challenge, pk := begin(c.user)
+		challenge, pk := begin()
 		if !c.cookie {
 			pk = nil
 		}
 		code, issued := finish(pk, c.make(challenge))
-		// 400 = no ceremony to finish, 403 = ceremony refused.
-		if (code != http.StatusForbidden && code != http.StatusBadRequest) || issued {
-			t.Fatalf("case %q: HTTP %d issued=%v, want a rejection without session", c.name, code, issued)
-		}
+		expectRejected(c.name, code, issued)
 	}
 
+	// A registration ceremony cannot be finished as a login.
+	rec := postJSON(h, []*http.Cookie{alice}, "/settings/passkeys/begin", map[string]string{"name": "key"})
+	challenge, pk = optionsChallenge(t, rec)
+	code, issued := finish(pk, signed(challenge))
+	expectRejected("registration ceremony", code, issued)
+
 	// Ceremony cookies are single-use.
-	challenge, pk = begin("alice")
+	challenge, pk = begin()
 	if code, _ := finish(pk, signed(challenge)); code != http.StatusOK {
 		t.Fatalf("first use: HTTP %d", code)
 	}
-	if code, issued := finish(pk, signed(challenge)); code != http.StatusForbidden || issued {
-		t.Fatalf("replay: HTTP %d issued=%v, want 403 without session", code, issued)
+	code, issued = finish(pk, signed(challenge))
+	expectRejected("replay", code, issued)
+
+	// An account that disabled password login still signs in with its passkey.
+	rec = postForm(h, []*http.Cookie{alice}, "/settings/security/password_login", url.Values{"allow": {"0"}})
+	if !strings.HasSuffix(rec.Header().Get("Location"), "pkok=pw") {
+		t.Fatalf("disabling password: %s", rec.Header().Get("Location"))
+	}
+	challenge, pk = begin()
+	if code, issued := finish(pk, signed(challenge)); code != http.StatusOK || !issued {
+		t.Fatalf("passkey login with password disabled: HTTP %d issued=%v", code, issued)
 	}
 }
 

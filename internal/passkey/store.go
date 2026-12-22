@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -248,6 +249,45 @@ func (s *Store) Load(username string) (Profile, error) {
 	}
 	p.Name = username
 	return p, nil
+}
+
+// ErrNotFound is returned when no profile matches a user handle.
+var ErrNotFound = errors.New("passkey profile not found")
+
+// FindByID returns the username and profile owning a WebAuthn user handle.
+// It scans the stored profiles, since a usernameless login only knows the handle.
+func (s *Store) FindByID(id []byte) (string, Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(id) == 0 {
+		return "", Profile{}, ErrNotFound
+	}
+	ents, err := os.ReadDir(s.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", Profile{}, ErrNotFound
+		}
+		return "", Profile{}, err
+	}
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(s.dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var p Profile
+		if json.Unmarshal(b, &p) != nil || len(p.ID) == 0 {
+			continue
+		}
+		if equal(p.ID, id) {
+			p.Name = strings.TrimSuffix(e.Name(), ".json")
+			return p.Name, p, nil
+		}
+	}
+	return "", Profile{}, ErrNotFound
 }
 
 // Save writes the profile atomically. A profile ID is generated when missing.

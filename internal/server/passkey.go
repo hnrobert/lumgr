@@ -32,8 +32,9 @@ const (
 	pkMaxName = 40
 )
 
-// pkSession is a pending WebAuthn ceremony. username is empty when the
-// ceremony must not succeed (unknown user, no passkeys).
+// pkSession is a pending WebAuthn ceremony. username is empty for a login
+// ceremony (the user is discovered from the passkey) and set to the signed-in
+// user for a registration ceremony.
 type pkSession struct {
 	username string
 	// name is the label for a credential being registered.
@@ -167,9 +168,9 @@ func pkDecode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// handleLoginPasskeyBegin starts a login ceremony for a username. Unknown
-// users and users without passkeys get a real challenge too, so the response
-// does not reveal whether an account has passkeys.
+// handleLoginPasskeyBegin starts a usernameless login ceremony: the
+// authenticator lists the passkeys registered for this site and tells the
+// server who is signing in.
 func (a *App) handleLoginPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -179,38 +180,20 @@ func (a *App) handleLoginPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "redirect": "/"})
 		return
 	}
-	var req struct {
-		Username string `json:"username"`
-	}
-	if !pkDecode(w, r, &req) {
-		return
-	}
-	username := strings.TrimSpace(req.Username)
 
 	wa, _, err := a.webauthnFor(r)
 	if err != nil {
 		pkError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	profile, err := a.passkeys.Load(username)
-	loginable := err == nil && profile.HasCredentials()
-	if !loginable {
-		username = ""
-		// A throwaway user yields well-formed options for the authenticator.
-		id, _ := passkey.NewID()
-		dummy, _ := passkey.NewID()
-		profile = passkey.Profile{ID: id, Credentials: []passkey.Credential{{ID: dummy}}}
-	}
-
-	opts, sess, err := wa.BeginLogin(profile, webauthn.WithUserVerification(protocol.VerificationRequired))
+	opts, sess, err := wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		logger.Error("Passkey login begin failed: %v", err)
 		pkError(w, http.StatusInternalServerError, "Could not start passkey login.")
 		return
 	}
 
-	a.setPKCookie(w, r, a.pkSessions.put(pkSession{username: username, data: *sess}))
+	a.setPKCookie(w, r, a.pkSessions.put(pkSession{data: *sess}))
 	writeJSON(w, http.StatusOK, map[string]any{"publicKey": opts.Response})
 }
 
@@ -227,16 +210,23 @@ func (a *App) handleLoginPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, ok := a.pkSessions.take(c.Value)
 	a.clearPKCookie(w)
-	if !ok || sess.username == "" {
+	// A registration ceremony cannot be finished as a login.
+	if !ok || sess.username != "" {
 		logger.Info("Rejected passkey login from %s: no usable session", remoteIP(r))
 		pkError(w, http.StatusForbidden, "Passkey login failed.")
 		return
 	}
 
-	profile, err := a.passkeys.Load(sess.username)
-	if err != nil || !profile.HasCredentials() {
-		pkError(w, http.StatusForbidden, "Passkey login failed.")
-		return
+	// The user is whoever owns the user handle the authenticator returned.
+	var username string
+	var profile passkey.Profile
+	lookup := func(_, userHandle []byte) (webauthn.User, error) {
+		name, p, err := a.passkeys.FindByID(userHandle)
+		if err != nil {
+			return nil, err
+		}
+		username, profile = name, p
+		return p, nil
 	}
 	wa, _, err := a.webauthnFor(r)
 	if err != nil {
@@ -244,26 +234,26 @@ func (a *App) handleLoginPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, pkMaxBody)
-	cred, err := wa.FinishLogin(profile, sess.data, r)
-	if err != nil {
-		logger.Info("Failed passkey login for user %s from %s: %v", sess.username, remoteIP(r), err)
+	cred, err := wa.FinishDiscoverableLogin(lookup, sess.data, r)
+	if err != nil || username == "" {
+		logger.Info("Failed passkey login from %s: %v", remoteIP(r), err)
 		pkError(w, http.StatusForbidden, "Passkey login failed.")
 		return
 	}
 
 	if profile.Track(passkey.FromWebAuthn(cred, "", "", time.Now().UTC()), time.Now().UTC()) {
-		if err := a.passkeys.Save(sess.username, profile); err != nil {
-			logger.Warn("Failed to update passkey usage for %s: %v", sess.username, err)
+		if err := a.passkeys.Save(username, profile); err != nil {
+			logger.Warn("Failed to update passkey usage for %s: %v", username, err)
 		}
 	}
 
-	admin, _ := auth.IsAdmin(sess.username)
-	tok, err := auth.SignHS256(a.secret, sess.username, admin, 24*time.Hour)
+	admin, _ := auth.IsAdmin(username)
+	tok, err := auth.SignHS256(a.secret, username, admin, 24*time.Hour)
 	if err != nil {
 		pkError(w, http.StatusInternalServerError, "Failed to create session.")
 		return
 	}
-	logger.Info("User %s logged in with a passkey from %s", sess.username, remoteIP(r))
+	logger.Info("User %s logged in with a passkey from %s", username, remoteIP(r))
 	a.issueCookie(w, tok)
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "redirect": "/"})
 }
@@ -310,7 +300,8 @@ func (a *App) handleSettingsPasskeyBegin(w http.ResponseWriter, r *http.Request)
 	opts, sess, err := wa.BeginRegistration(profile,
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			UserVerification: protocol.VerificationRequired,
-			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
+			// Required so every passkey can sign in without a username.
+			ResidentKey: protocol.ResidentKeyRequirementRequired,
 		}),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
 	)
