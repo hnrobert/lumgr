@@ -49,6 +49,7 @@
         "netdev",
         "newp",
         "nopasskey",
+        "nsenter",
         "oldp",
         "pkerr",
         "pkok",
@@ -85,6 +86,7 @@
         "utime",
         "vmrss",
         "webauthn",
+        "writable",
         "yescrypt",
         "yubi",
         "yuin"

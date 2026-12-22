@@ -34,7 +34,7 @@ make restart-docker   # Rebuild and restart
 ## Environment Variables
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `LUMGR_LISTEN` | `:14392` | HTTP listen address |
 | `LUMGR_JWT_SECRET` | (ephemeral) | JWT signing secret - set for persistent sessions |
 | `LUMGR_RP_ID` | request hostname | WebAuthn relying party ID for passkeys |
@@ -47,12 +47,12 @@ The codebase follows a clean layered architecture:
 cmd/lumgrd/main.go          # Entry point
 internal/
   ├── auth/                 # JWT tokens, password hashing, sudo verification
-  ├── passkey/              # Per-user WebAuthn credentials + password-login choice (JSON store)
   ├── config/               # JSON config persistence (registration mode, default groups)
   ├── invite/               # Invitation system with expiration and usage limits
   ├── logger/               # Structured logging
+  ├── passkey/              # Per-user WebAuthn credentials + password-login choice (JSON store)
+  ├── resmon/               # System resource collector + history store (prefers /host/proc, falls back to /proc)
   ├── server/               # HTTP layer: handlers, middleware, templates
-   ├── resmon/               # System resource collector + history store (prefers /host/proc, falls back to /proc)
   ├── sshd/                 # Host sshd login policy (pubkey/password) + reload of host sshd via nsenter
   ├── usercmd/              # Wrapper for shell commands (useradd, usermod, etc.)
   ├── usermgr/              # Core business logic: passwd/shadow/group parsers

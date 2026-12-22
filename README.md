@@ -116,7 +116,7 @@ make build
 ### Environment Variables
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `LUMGR_LISTEN` | `:14392` | HTTP listen address |
 | `LUMGR_JWT_SECRET` | (ephemeral) | JWT signing secret (randomly generated if not set) |
 | `LUMGR_RP_ID` | request hostname | WebAuthn relying party ID for passkeys (see below) |
