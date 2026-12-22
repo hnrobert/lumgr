@@ -1,6 +1,21 @@
 {{define "title"}}Login · lumgr{{end}}
 {{define "content"}}
-<div class="card" style="max-width:520px; margin: 40px auto;">
+<style>
+  /* Center the panel in the viewport. The .wrap around it has 20px top and
+     84px bottom padding; margin:auto keeps it reachable when it overflows. */
+  .loginCenter {
+    min-height: calc(100vh - 104px);
+    display: flex;
+  }
+
+  .loginCenter>.card {
+    width: 100%;
+    max-width: 520px;
+    margin: auto;
+  }
+</style>
+<div class="loginCenter">
+<div class="card">
   <h2 style="margin:0 0 6px;">Login</h2>
   <div class="muted" style="margin-bottom: 14px;">Sign in with a passkey, or with your host Linux username and
     password.</div>
@@ -29,6 +44,7 @@
       <div style="flex:0 0 auto"><button class="btn primary" type="submit">Sign in</button></div>
     </div>
   </form>
+</div>
 </div>
 <script src="/assets/passkey.js"></script>
 <script>
