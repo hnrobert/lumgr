@@ -29,6 +29,15 @@
       {{end}}
     </select>
 
+    {{if .SSHAuthPubkey}}
+    <label style="margin-top: 12px;">SSH public key {{if .SSHKeyRequired}}(required){{else}}(optional){{end}}</label>
+    <textarea name="pubkey" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA... you@host"
+      {{if .SSHKeyRequired}}required{{end}}></textarea>
+    <small class="muted" style="display:block; margin-top:4px;">{{if .SSHKeyRequired}}Password login via SSH is
+      disabled, so a public key is required to log in over SSH.{{else}}Paste your public key to enable SSH login.
+      You can also add it later in Settings.{{end}} One key per line.</small>
+    {{end}}
+
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top: 14px;">
       <a class="btn" style="font-size: 11px;" href="/login">Back to login</a>
       <button class="btn primary" type="submit">Create account</button>
@@ -59,6 +68,15 @@
       <option value="{{.}}" {{if eq . "/bin/bash" }}selected{{end}}>{{.}}</option>
       {{end}}
     </select>
+
+    {{if .SSHAuthPubkey}}
+    <label style="margin-top: 12px;">SSH public key {{if .SSHKeyRequired}}(required){{else}}(optional){{end}}</label>
+    <textarea name="pubkey" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA... you@host"
+      {{if .SSHKeyRequired}}required{{end}}></textarea>
+    <small class="muted" style="display:block; margin-top:4px;">{{if .SSHKeyRequired}}Password login via SSH is
+      disabled, so a public key is required to log in over SSH.{{else}}Paste your public key to enable SSH login.
+      You can also add it later in Settings.{{end}} One key per line.</small>
+    {{end}}
 
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top: 14px;">
       <a class="btn" style="font-size: 11px;" href="/login">Back to login</a>

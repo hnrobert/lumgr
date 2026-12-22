@@ -18,6 +18,7 @@ import (
 	"github.com/hnrobert/lumgr/internal/auth"
 	"github.com/hnrobert/lumgr/internal/config"
 	"github.com/hnrobert/lumgr/internal/invite"
+	"github.com/hnrobert/lumgr/internal/passkey"
 	"github.com/hnrobert/lumgr/internal/resmon"
 	"github.com/hnrobert/lumgr/internal/usercmd"
 )
@@ -34,20 +35,31 @@ type App struct {
 	cfg        *config.Store
 	resmon     *resmon.Store
 	collector  *resmon.Collector
+	passkeys   *passkey.Store
+	pkSessions pkSessionCache
 
 	realtimeMu      sync.RWMutex
 	realtimeSamples []resmon.Sample
 }
 
 type ViewData struct {
-	Authed      bool
-	Username    string
-	Admin       bool
-	HideNav     bool
-	RegMode     string
-	Flash       string
-	FlashKind   string // ok|err|""
-	CurrentPage string // template sets the logical current page for nav highlighting
+	Authed   bool
+	Username string
+	Admin    bool
+	HideNav  bool
+	RegMode  string
+	Flash    string
+	// SSH login policy: SSHAuthPubkey enables the public key field on user
+	// creation; SSHKeyRequired marks it mandatory (password login disabled).
+	SSHAuthPubkey   bool
+	SSHKeyRequired  bool
+	SSHAuthPassword bool
+	SSHAuthError    string
+	// Passkeys and the user's password-login choice (Settings > Security).
+	Passkeys             []PasskeyRow
+	PasswordLoginAllowed bool
+	FlashKind            string // ok|err|""
+	CurrentPage          string // template sets the logical current page for nav highlighting
 
 	// show/hide helpers
 	ShowSaveAll bool // true when page should display a global "Save all" action
@@ -134,6 +146,9 @@ type UserRow struct {
 	Home   string
 	Groups []string
 	Umask  string
+	// PasskeyCount and PasswordLoginAllowed describe lumgr sign-in methods.
+	PasskeyCount         int
+	PasswordLoginAllowed bool
 }
 
 type HomePerms struct {
@@ -156,28 +171,8 @@ type InviteRow struct {
 	Umask      string
 }
 
-func newApp() (*App, error) {
-	secretText := os.Getenv("LUMGR_JWT_SECRET")
-	if secretText == "" {
-		// Generate ephemeral secret if not configured.
-		s, err := auth.NewRandomSecretB64(32)
-		if err != nil {
-			return nil, err
-		}
-		secretText = s
-	}
-	secretRaw, err := base64.RawURLEncoding.DecodeString(secretText)
-	if err != nil {
-		// Fallback: accept raw string.
-		secretRaw = []byte(secretText)
-	}
-	if len(secretRaw) < 16 {
-		// Avoid trivially weak secrets.
-		pad := make([]byte, 16)
-		copy(pad, secretRaw)
-		secretRaw = pad
-	}
-
+// parsePages builds the template set: one clone of the layout per page.
+func parsePages() (map[string]*template.Template, error) {
 	base := template.New("layout.html").Funcs(template.FuncMap{
 		// eq/startWith now trim inputs to tolerate accidental whitespace introduced by formatters
 		"eq": func(a, b string) bool {
@@ -246,6 +241,35 @@ func newApp() (*App, error) {
 		}
 		pages[page] = t
 	}
+	return pages, nil
+}
+
+func newApp() (*App, error) {
+	pages, err := parsePages()
+	if err != nil {
+		return nil, err
+	}
+
+	secretText := os.Getenv("LUMGR_JWT_SECRET")
+	if secretText == "" {
+		// Generate ephemeral secret if not configured.
+		s, err := auth.NewRandomSecretB64(32)
+		if err != nil {
+			return nil, err
+		}
+		secretText = s
+	}
+	secretRaw, err := base64.RawURLEncoding.DecodeString(secretText)
+	if err != nil {
+		// Fallback: accept raw string.
+		secretRaw = []byte(secretText)
+	}
+	if len(secretRaw) < 16 {
+		// Avoid trivially weak secrets.
+		pad := make([]byte, 16)
+		copy(pad, secretRaw)
+		secretRaw = pad
+	}
 
 	invStore := invite.NewStore(invite.DefaultPath())
 	_ = invStore.Ensure()
@@ -271,6 +295,7 @@ func newApp() (*App, error) {
 		cfg:        cfgStore,
 		resmon:     rmStore,
 		collector:  rmCollector,
+		passkeys:   passkey.NewStore(passkey.DefaultDir()),
 	}
 	app.startResmonLoop()
 	return app, nil
@@ -280,6 +305,8 @@ func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/login", a.handleLogin)
+	mux.HandleFunc("/login/passkey/begin", a.handleLoginPasskeyBegin)
+	mux.HandleFunc("/login/passkey/finish", a.handleLoginPasskeyFinish)
 	mux.HandleFunc("/logout", a.requireAuth(a.handleLogout))
 	mux.HandleFunc("/register", a.handleRegister)
 	mux.HandleFunc("/register/complete", a.handleRegisterComplete)
@@ -296,6 +323,10 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/settings/filesystem", a.requireAuth(a.handleSettingsFilesystem))
 	mux.HandleFunc("/settings/security", a.requireAuth(a.handleSettingsSecurity))
 	mux.HandleFunc("/settings/password", a.requireAuth(a.handleSettingsPassword))
+	mux.HandleFunc("/settings/security/password_login", a.requireAuth(a.handleSettingsPasswordLogin))
+	mux.HandleFunc("/settings/passkeys/begin", a.requireAuth(a.handleSettingsPasskeyBegin))
+	mux.HandleFunc("/settings/passkeys/finish", a.requireAuth(a.handleSettingsPasskeyFinish))
+	mux.HandleFunc("/settings/passkeys/delete", a.requireAuth(a.handleSettingsPasskeyDelete))
 	mux.HandleFunc("/settings/umask", a.requireAuth(a.handleSettingsUmask))
 	mux.HandleFunc("/settings/chmod", a.requireAuth(a.handleSettingsChmod))
 
@@ -306,6 +337,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/admin/users/update_groups", a.requireAdmin(a.handleAdminUserUpdateGroups))
 	mux.HandleFunc("/admin/users/chmod", a.requireAdmin(a.handleAdminUserChmod))
 	mux.HandleFunc("/admin/users/umask", a.requireAdmin(a.handleAdminUserUmask))
+	mux.HandleFunc("/admin/users/password_login", a.requireAdmin(a.handleAdminUserPasswordLogin))
 
 	mux.HandleFunc("/admin/groups", a.requireAdmin(a.handleAdminGroups))
 	mux.HandleFunc("/admin/groups/create", a.requireAdmin(a.handleAdminGroupsCreate))
@@ -315,6 +347,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/admin/invites/create", a.requireAdmin(a.handleAdminInvitesCreate))
 	mux.HandleFunc("/admin/invites/delete", a.requireAdmin(a.handleAdminInvitesDelete))
 	mux.HandleFunc("/admin/settings/registration", a.requireAdmin(a.handleAdminRegistrationMode))
+	mux.HandleFunc("/admin/settings/ssh_auth", a.requireAdmin(a.handleAdminSSHAuth))
 	mux.HandleFunc("/admin/lumgr_settings", a.requireAdmin(a.handleAdminLumgrSettings))
 	mux.HandleFunc("/admin/resources", a.requireAdmin(a.handleAdminResources))
 	mux.HandleFunc("/admin/resources/config", a.requireAdmin(a.handleAdminResourcesConfig))

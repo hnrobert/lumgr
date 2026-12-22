@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +22,12 @@ import (
 	"github.com/hnrobert/lumgr/internal/invite"
 	"github.com/hnrobert/lumgr/internal/logger"
 	"github.com/hnrobert/lumgr/internal/resmon"
+	"github.com/hnrobert/lumgr/internal/sshd"
 	"github.com/hnrobert/lumgr/internal/usermgr"
 )
+
+// maxPublicKeyInput bounds the public key text accepted on user creation.
+const maxPublicKeyInput = 64 * 1024
 
 func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -256,6 +261,12 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		a.renderPage(w, "login", &ViewData{HideNav: true, RegMode: string(cfg.RegistrationMode), Flash: "Username and password are required.", FlashKind: "err"})
 		return
 	}
+	if profile, _ := a.passkeys.Load(username); !profile.AllowPassword() {
+		// Same message as a wrong password: do not reveal the account's policy.
+		logger.Info("Rejected password login for user %s (disabled) from %s", username, remoteIP(r))
+		a.renderPage(w, "login", &ViewData{HideNav: true, RegMode: string(cfg.RegistrationMode), Flash: auth.HumanAuthError(auth.ErrInvalidCredentials), FlashKind: "err"})
+		return
+	}
 	if err := auth.VerifyPassword(username, password); err != nil {
 		logger.Info("Failed login attempt for user %s from %s", username, remoteIP(r))
 		a.renderPage(w, "login", &ViewData{HideNav: true, RegMode: string(cfg.RegistrationMode), Flash: auth.HumanAuthError(err), FlashKind: "err"})
@@ -295,6 +306,7 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	cfg, _ := a.cfg.Get()
 	mode := cfg.RegistrationMode
 	data := &ViewData{RegMode: string(mode)}
+	data.applySSHAuth(cfg)
 	data.AvailableShells = LoadAvailableShells()
 	if mode == config.RegistrationClosed {
 		data.Flash = "Registration is disabled by the administrator."
@@ -330,10 +342,12 @@ func (a *App) handleRegisterComplete(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.Form.Get("username"))
 	password := r.Form.Get("password")
 	password2 := r.Form.Get("password2")
+	pubkey := strings.TrimSpace(r.Form.Get("pubkey"))
 
 	cfg, _ := a.cfg.Get()
 	mode := cfg.RegistrationMode
 	data := &ViewData{InviteCode: code, RegMode: string(mode)}
+	data.applySSHAuth(cfg)
 	if mode == config.RegistrationClosed {
 		data.Flash = "Registration is disabled by the administrator."
 		data.FlashKind = "err"
@@ -385,6 +399,20 @@ func (a *App) handleRegisterComplete(w http.ResponseWriter, r *http.Request) {
 		a.renderPage(w, "register", data)
 		return
 	}
+	if err := checkPublicKeyInput(pubkey, data.SSHKeyRequired); err != nil {
+		data.Flash = err.Error()
+		data.FlashKind = "err"
+		a.renderPage(w, "register", data)
+		return
+	}
+	if pubkey != "" && !createHome {
+		if _, err := os.Stat("/home/" + username); err != nil {
+			data.Flash = "The home directory does not exist and this invite does not create one, so an SSH public key cannot be installed."
+			data.FlashKind = "err"
+			a.renderPage(w, "register", data)
+			return
+		}
+	}
 
 	home := "/home/" + username
 	shell := strings.TrimSpace(r.Form.Get("shell"))
@@ -428,6 +456,11 @@ func (a *App) handleRegisterComplete(w http.ResponseWriter, r *http.Request) {
 	if err := setupUserShellConfig(username, shell); err != nil {
 		logger.Info("Warning: failed to setup shell config for user %s: %v", username, err)
 	}
+	if pubkey != "" {
+		if err := installAuthorizedKeys(username, pubkey); err != nil {
+			logger.Warn("Warning: failed to install SSH public key for user %s: %v", username, err)
+		}
+	}
 
 	if strings.TrimSpace(umask) != "" {
 		if err := SaveUserUmask(username, umask); err != nil {
@@ -452,6 +485,74 @@ func (a *App) handleRegisterComplete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// applySSHAuth copies the SSH login policy into the view data.
+func (d *ViewData) applySSHAuth(cfg config.Config) {
+	d.SSHAuthPubkey = cfg.SSHAuth.Pubkey
+	d.SSHAuthPassword = cfg.SSHAuth.Password
+	d.SSHKeyRequired = cfg.SSHAuth.Pubkey && !cfg.SSHAuth.Password
+	d.SSHAuthError = cfg.SSHAuthError
+}
+
+// handleAdminSSHAuth saves the SSH login methods and applies them to the host sshd.
+func (a *App) handleAdminSSHAuth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	_ = r.ParseForm()
+	opt := config.SSHAuthConfig{
+		Pubkey:   r.Form.Get("pubkey") == "1",
+		Password: r.Form.Get("password") == "1",
+	}
+	if opt.IsZero() {
+		http.Redirect(w, r, "/admin/lumgr_settings?flash="+url.QueryEscape("At least one SSH login method must be enabled."), http.StatusSeeOther)
+		return
+	}
+	if err := a.cfg.SetSSHAuth(opt); err != nil {
+		http.Redirect(w, r, "/admin/lumgr_settings?flash="+url.QueryEscape("Failed to save: "+err.Error()), http.StatusSeeOther)
+		return
+	}
+	if err := sshd.Apply(sshd.AuthOptions{Pubkey: opt.Pubkey, Password: opt.Password}); err != nil {
+		logger.Error("Failed to apply SSH login methods: %v", err)
+		_ = a.cfg.SetSSHAuthError(err.Error())
+	} else {
+		_ = a.cfg.SetSSHAuthError("")
+	}
+	http.Redirect(w, r, "/admin/lumgr_settings?ok=1", http.StatusSeeOther)
+}
+
+// checkPublicKeyInput validates the public keys submitted on user creation.
+// Empty input is fine unless a key is required.
+func checkPublicKeyInput(pubkey string, required bool) error {
+	if pubkey == "" {
+		if required {
+			return errors.New("an SSH public key is required because password login is disabled")
+		}
+		return nil
+	}
+	if len(pubkey) > maxPublicKeyInput {
+		return errors.New("SSH public key input is too large")
+	}
+	tmp, err := os.CreateTemp("", "lumgr-pub-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(pubkey + "\n"); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	_ = tmp.Close()
+	if out, err := exec.Command("ssh-keygen", "-l", "-f", tmp.Name()).CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("invalid SSH public key: %s", msg)
+	}
+	return nil
 }
 
 func (a *App) handleAdminInvites(w http.ResponseWriter, r *http.Request) {
@@ -883,6 +984,34 @@ func (a *App) handleSettingsFilesystem(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, "settings_filesystem", data)
 }
 
+// PasskeyRow is one passkey shown on the Security settings page.
+type PasskeyRow struct {
+	ID        string
+	Name      string
+	CreatedAt time.Time
+	LastUsed  time.Time
+}
+
+// applyPasskeys loads the user's passkeys and password-login choice.
+func (a *App) applyPasskeys(data *ViewData, username string) {
+	profile, err := a.passkeys.Load(username)
+	if err != nil {
+		data.PasswordLoginAllowed = true
+		data.FlashKind = "err"
+		data.Flash = "Could not load your passkeys. Check server logs."
+		return
+	}
+	data.PasswordLoginAllowed = profile.AllowPassword()
+	for _, c := range profile.Credentials {
+		data.Passkeys = append(data.Passkeys, PasskeyRow{
+			ID:        base64.RawURLEncoding.EncodeToString(c.ID),
+			Name:      c.Name,
+			CreatedAt: c.CreatedAt,
+			LastUsed:  c.LastUsedAt,
+		})
+	}
+}
+
 func (a *App) handleSettingsSecurity(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -891,9 +1020,32 @@ func (a *App) handleSettingsSecurity(w http.ResponseWriter, r *http.Request) {
 	data := a.buildSettingsData(r)
 	// single modify card only -> do not show global Save all
 	data.ShowSaveAll = false
+	a.applyPasskeys(data, usernameFrom(r))
 	if r.URL.Query().Get("pwok") == "1" {
 		data.Flash = "Password updated."
 		data.FlashKind = "ok"
+	}
+	if v := r.URL.Query().Get("pkok"); v != "" {
+		data.FlashKind = "ok"
+		switch v {
+		case "passkey":
+			data.Flash = "Passkey added."
+		case "del":
+			data.Flash = "Passkey removed."
+		default:
+			data.Flash = "Login methods updated."
+		}
+	}
+	if code := r.URL.Query().Get("pkerr"); code != "" {
+		data.FlashKind = "err"
+		switch code {
+		case "nopasskey":
+			data.Flash = "Add a passkey before disabling password login."
+		case "last":
+			data.Flash = "Re-enable password login before removing your last passkey."
+		default:
+			data.Flash = "Passkey update failed. Check server logs."
+		}
 	}
 	if code := r.URL.Query().Get("pwerr"); code != "" {
 		data.FlashKind = "err"
@@ -1591,6 +1743,20 @@ func (a *App) handleAdminUsersCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		umask = norm
 	}
+	pubkey := strings.TrimSpace(r.Form.Get("pubkey"))
+
+	cfg, _ := a.cfg.Get()
+	keyRequired := cfg.SSHAuth.Pubkey && !cfg.SSHAuth.Password
+	if err := checkPublicKeyInput(pubkey, keyRequired); err != nil {
+		http.Redirect(w, r, "/admin/users?flash="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	if pubkey != "" && !createHome {
+		if _, err := os.Stat("/home/" + username); err != nil {
+			http.Error(w, "home directory does not exist, so the SSH public key cannot be installed", http.StatusBadRequest)
+			return
+		}
+	}
 
 	if username == "" || password == "" {
 		http.Redirect(w, r, "/admin/users?err=1", http.StatusSeeOther)
@@ -1638,6 +1804,11 @@ func (a *App) handleAdminUsersCreate(w http.ResponseWriter, r *http.Request) {
 	if umask != "" {
 		if err := SaveUserUmask(username, umask); err != nil {
 			logger.Warn("Warning: failed to apply umask for new user %s: %v", username, err)
+		}
+	}
+	if pubkey != "" {
+		if err := installAuthorizedKeys(username, pubkey); err != nil {
+			logger.Warn("Warning: failed to install SSH public key for user %s: %v", username, err)
 		}
 	}
 
@@ -1808,6 +1979,12 @@ func (a *App) handleAdminUserEdit(w http.ResponseWriter, r *http.Request) {
 	data.PermUmaskFormAction = "/admin/users/umask"
 	data.PermUmaskValue = data.EditUser.Umask
 	data.PermSubmitLabel = "Apply Recursive Chmod"
+
+	data.EditUser.PasswordLoginAllowed = true
+	if profile, err := a.passkeys.Load(username); err == nil {
+		data.EditUser.PasskeyCount = len(profile.Credentials)
+		data.EditUser.PasswordLoginAllowed = profile.AllowPassword()
+	}
 
 	a.renderPage(w, "admin_user_edit", data)
 }
@@ -2321,6 +2498,7 @@ func (a *App) baseData(r *http.Request) *ViewData {
 	admin := isAdminFrom(r)
 	cfg, _ := a.cfg.Get()
 	data := &ViewData{Authed: user != "", Username: user, Admin: admin, RegMode: string(cfg.RegistrationMode), ResmonConfig: cfg.ResmonConfig.WithDefaults()}
+	data.applySSHAuth(cfg)
 	if r.URL.Query().Get("ok") == "1" {
 		data.Flash = "Saved."
 		data.FlashKind = "ok"

@@ -26,24 +26,7 @@ func main() {
 	}()
 
 	// 3. Permission Fix (World Writable)
-	// Make dataDir and all contents writable by all users so host user can access/edit.
-	if err := os.Chmod(dataDir, 0777); err != nil {
-		logger.Error("Failed to chmod data dir: %v", err)
-	}
-
-	err := filepath.Walk(dataDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		// If we create new files, they might have restrictive umask.
-		// Force 0777 or 0666.
-		m := os.FileMode(0666)
-		if info.IsDir() {
-			m = 0777
-		}
-		return os.Chmod(path, m)
-	})
-	if err != nil {
+	if err := makeDataDirWritable(dataDir); err != nil {
 		logger.Error("Failed to recursive chmod data dir: %v", err)
 	}
 
@@ -62,4 +45,30 @@ func main() {
 		logger.Error("Server shutdown: %v", err)
 		os.Exit(1)
 	}
+}
+
+// makeDataDirWritable makes the data directory and its contents writable by
+// all users so the host user can access and edit them. Files we create may
+// have a restrictive umask, so modes are forced to 0777 (dirs) / 0666 (files).
+func makeDataDirWritable(dataDir string) error {
+	// New files may have a restrictive umask, so the modes are forced.
+	if err := os.Chmod(dataDir, 0777); err != nil {
+		return err
+	}
+
+	return filepath.Walk(dataDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		// Passkey profiles hold the password-login switch and must stay
+		// root-only, so they are exempt from the world-writable fix.
+		if info.IsDir() && path == filepath.Join(dataDir, "passkeys") {
+			return filepath.SkipDir
+		}
+		mode := os.FileMode(0666)
+		if info.IsDir() {
+			mode = 0777
+		}
+		return os.Chmod(path, mode)
+	})
 }

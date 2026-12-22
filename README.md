@@ -20,6 +20,7 @@ A modern, containerized web-based user management interface for Linux systems. M
 - **Group Assignment** - Add/remove users from groups including sudo/wheel for admin privileges
 - **Shell Configuration** - Select from available shells detected from `/etc/shells`
 - **SSH Key Management** - Generate SSH key pairs, change key passphrases, export public keys, and manage `~/.ssh/authorized_keys` directly from the web UI
+- **Passkey Login** - Sign in to the web UI with a passkey, no username needed; each user decides whether password login stays enabled
 - **Git Configuration** - Set user.name, user.email, and signing key in `~/.gitconfig`
 - **Ubuntu Desktop Support** - Automatically adds necessary groups for desktop login on Ubuntu systems
 
@@ -115,9 +116,10 @@ make build
 ### Environment Variables
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `LUMGR_LISTEN` | `:14392` | HTTP listen address |
 | `LUMGR_JWT_SECRET` | (ephemeral) | JWT signing secret (randomly generated if not set) |
+| `LUMGR_RP_ID` | request hostname | WebAuthn relying party ID for passkeys (see below) |
 
 ### Data Directory
 
@@ -125,6 +127,7 @@ The `lumgr_data` directory contains:
 
 - `config.json` - Registration mode and default groups
 - `invites.json` - Invitation codes and usage tracking
+- `passkeys/<username>.json` - Per-user passkeys and the password-login choice (root-only; public keys only)
 - `resmon_history/` - Persisted system resource history directory with daily files (`YYYY-MM-DD.json`, created when resmon is enabled)
 
 ### Registration Modes
@@ -134,6 +137,34 @@ Configure in the web UI under Admin settings:
 - **Admin Only** - Only administrators can create users
 - **Open** - Anyone can register (with optional default group assignment)
 - **Invite** - Registration requires a valid invite code with group presets
+
+### SSH Login Methods
+
+Admins choose which SSH login methods the host accepts under **Admin → Lumgr Settings → SSH Login Methods**:
+
+- **Public key login** / **Password login** can be toggled independently; at least one must stay enabled
+- Saving updates the host `sshd` configuration (a managed block in `/etc/ssh/sshd_config.d/00-lumgr.conf`, or in `sshd_config` when drop-ins are not used) and reloads `sshd`
+- When public key login is enabled, registration and admin user creation offer an SSH public key field that is written to `~/.ssh/authorized_keys`
+- When password login is disabled (public key only), the public key is required when creating a user
+
+This only affects SSH. The lumgr web login and `sudo` always use the account password. It requires the container options from `docker-compose.yml`: `pid: host`, `cap_add: [SYS_ADMIN, SYS_PTRACE]`, `security_opt: [apparmor=unconfined]` (the default AppArmor profile on Ubuntu blocks entering host namespaces), and the `/etc/ssh` volume. If lumgr cannot reach the host sshd, the setting is kept and the page shows the error; saving again retries.
+
+## Passkey Login
+
+Users manage their sign-in methods under **Settings → Security**:
+
+- **Add a passkey** - registers a WebAuthn credential (fingerprint, face, security key or phone); signing in then
+  needs no username, so add one while you are still able to sign in with your password
+- **Allow password login** - each user chooses whether their password may sign them in to lumgr
+
+To avoid lockouts, a user always keeps at least one way in: password login can only be disabled once a passkey is
+registered, and the last passkey cannot be removed while password login is disabled. An admin can restore password
+login for a user from **Admin → Users → Edit**. These choices only affect the lumgr web UI; the Linux account
+password keeps working for `sudo` and SSH.
+
+Passkeys are bound to the hostname they were registered with and need HTTPS (or `localhost`). The relying party ID is
+the hostname in the browser's address bar unless `LUMGR_RP_ID` pins it, which is useful when lumgr is reached through
+several hostnames.
 
 ## Security Considerations
 
@@ -181,12 +212,13 @@ Configure in the web UI under Admin settings:
 - Configure SSH authorized_keys and manage SSH key pairs
 - Set umask for new files
 - Change account password
+- Add and remove passkeys, and choose whether password login is allowed
 
 ## Technical Architecture
 
 ### Backend
 
-- **Language:** Go 1.22+
+- **Language:** Go 1.23+
 - **Framework:** Standard library `net/http`
 - **Authentication:** JWT tokens with HTTP-only cookies
 - **User Management:** Direct parsing and writing of `/etc/passwd`, `/etc/shadow`, `/etc/group` files

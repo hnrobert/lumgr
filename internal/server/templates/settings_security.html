@@ -20,6 +20,99 @@
     </form>
   </div>
 
+  <div class="card">
+    <h2 style="margin:0 0 8px;">Login methods</h2>
+    <div class="muted" style="margin-bottom: 12px;">Choose how you can sign in to lumgr.</div>
+    <form method="post" action="/settings/security/password_login">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <input type="checkbox" id="allowPassword" name="allow" value="1" {{if .PasswordLoginAllowed}}checked{{end}}
+          style="width:16px; height:16px; margin:0;" />
+        <label for="allowPassword" style="display:inline; margin-top:0;">Allow password login</label>
+      </div>
+      <div class="muted" style="font-size:12px; margin-top:10px;">
+        {{if .Passkeys}}You have {{len .Passkeys}} passkey{{if gt (len .Passkeys) 1}}s{{end}}.{{else}}Add a passkey below
+        before disabling password login.{{end}} This only affects signing in to lumgr; your Linux account password is
+        still used for <code>sudo</code> and SSH.
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-start; margin-top: 14px;">
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 8px;">Passkeys</h2>
+    <div class="muted" style="margin-bottom: 12px;">Sign in with a passkey (fingerprint, face, security key or
+      phone). You can register more than one.</div>
+
+    {{if .Passkeys}}
+    <div style="overflow-x:auto; width:100%;">
+      <table style="min-width: 420px;">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Added</th>
+            <th>Last used</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Passkeys}}
+          <tr>
+            <td>{{.Name}}</td>
+            <td><span class="muted">{{.CreatedAt.Format "2006-01-02"}}</span></td>
+            <td><span class="muted">{{if .LastUsed.IsZero}}never{{else}}{{.LastUsed.Format "2006-01-02"}}{{end}}</span>
+            </td>
+            <td style="text-align:right;">
+              <form method="post" action="/settings/passkeys/delete" style="margin:0;"
+                onsubmit="return confirm('Remove this passkey?');">
+                <input type="hidden" name="id" value="{{.ID}}" />
+                <button class="btn danger small" type="submit">Remove</button>
+              </form>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <div class="muted" style="margin-bottom: 12px;">No passkeys registered yet.</div>
+    {{end}}
+
+    <form id="addPasskeyForm" style="display:flex; gap:8px; margin-top: {{if .Passkeys}}14px{{else}}0{{end}};">
+      <input id="passkeyName" name="name" maxlength="40" placeholder="Name this passkey, e.g. iPhone" autocomplete="off" />
+      <button class="btn primary" type="submit" id="addPasskeyBtn" style="white-space:nowrap;">Add passkey</button>
+    </form>
+    <div id="pkMsg" class="flash err" hidden style="margin-top: 12px;"></div>
+    <div id="pkHint" class="muted" hidden style="font-size:12px; margin-top:10px;">Passkeys need HTTPS.</div>
+
+    <script src="/assets/passkey.js"></script>
+    <script>
+      (function () {
+        var form = document.getElementById('addPasskeyForm');
+        var btn = document.getElementById('addPasskeyBtn');
+        var msg = document.getElementById('pkMsg');
+        if (!form) return;
+
+        if (!window.lumgrPasskey.supported()) {
+          form.hidden = true;
+          document.getElementById('pkHint').hidden = false;
+          return;
+        }
+
+        form.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          msg.hidden = true;
+          btn.disabled = true;
+          var name = document.getElementById('passkeyName').value.trim();
+          window.lumgrPasskey.create('/settings/passkeys/begin', '/settings/passkeys/finish', { name: name })
+            .then(function () { window.location.href = '/settings/security?pkok=passkey'; })
+            .catch(function (e) { window.lumgrPasskey.report(msg, e); btn.disabled = false; });
+        });
+      })();
+    </script>
+  </div>
+
   {{if .ShowSaveAll}}
   <div style="width:100%;">
     <button class="btn" type="submit" form="securitySettingsForm" name="section" value="all"

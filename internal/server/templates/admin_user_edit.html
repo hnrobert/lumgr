@@ -116,5 +116,18 @@
       <button class="btn primary small" type="submit">Save</button>
     </form>
   </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 8px;">Lumgr Login</h2>
+    <div class="muted" style="margin-bottom: 12px;">How {{.EditUser.Name}} signs in to lumgr.
+      {{.EditUser.PasskeyCount}} passkey{{if ne .EditUser.PasskeyCount 1}}s{{end}} registered, password login
+      {{if .EditUser.PasswordLoginAllowed}}allowed{{else}}disabled{{end}}.</div>
+    <form method="post" action="/admin/users/password_login">
+      <input type="hidden" name="username" value="{{.EditUser.Name}}" />
+      <input type="hidden" name="allow" value="{{if .EditUser.PasswordLoginAllowed}}0{{else}}1{{end}}" />
+      <button class="btn small" type="submit">{{if .EditUser.PasswordLoginAllowed}}Disable password
+        login{{else}}Re-enable password login{{end}}</button>
+    </form>
+  </div>
 </div>
 {{end}}

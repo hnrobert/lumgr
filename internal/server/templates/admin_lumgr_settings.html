@@ -1,5 +1,47 @@
 {{define "title"}}Admin · Lumgr Settings · lumgr{{end}}
 {{define "content"}}
+<div class="card" style="margin-bottom: 20px;">
+  <h2 style="margin:0 0 8px;">SSH Login Methods</h2>
+  <div class="muted" style="margin-bottom:12px;">Choose how users may log in to this machine over SSH. Saving
+    updates the host <code>sshd</code> configuration and reloads the service. Disabling password login makes an
+    SSH public key mandatory when a user is created.</div>
+
+  {{if .SSHAuthError}}
+  <div class="flash err" style="margin-bottom: 14px; white-space: pre-wrap;">The setting was saved but could not be
+    applied to sshd: {{.SSHAuthError}}. Saving again retries.</div>
+  {{end}}
+
+  <form method="post" action="/admin/settings/ssh_auth" style="max-width: 520px;">
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <input type="checkbox" id="sa_pubkey" name="pubkey" value="1" {{if .SSHAuthPubkey}}checked{{end}}
+          style="width:16px; height:16px; margin:0;" />
+        <label for="sa_pubkey" style="display:inline; margin-top:0;">Public key login</label>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <input type="checkbox" id="sa_password" name="password" value="1" {{if .SSHAuthPassword}}checked{{end}}
+          style="width:16px; height:16px; margin:0;" />
+        <label for="sa_password" style="display:inline; margin-top:0;">Password login</label>
+      </div>
+    </div>
+    <div class="muted" style="font-size: 12px; margin-top: 10px;">At least one method must stay enabled. This only
+      affects SSH; the lumgr web login always uses passwords.</div>
+    <div style="display:flex; justify-content:flex-start; margin-top: 12px;">
+      <button class="btn primary" type="submit" onclick="return checkSSHAuth(this.form)">Save</button>
+    </div>
+  </form>
+
+  <script>
+    function checkSSHAuth(form) {
+      if (!form.pubkey.checked && !form.password.checked) {
+        alert('At least one SSH login method must be enabled.');
+        return false;
+      }
+      return true;
+    }
+  </script>
+</div>
+
 <div class="card">
   <h2 style="margin:0 0 8px;">Lumgr Settings</h2>
   <div class="muted" style="margin-bottom:12px;">Configure the notice shown to users on the Settings page. You can

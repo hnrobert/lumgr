@@ -21,10 +21,33 @@ const (
 	defaultRegistration = RegistrationInvite
 )
 
+// SSHAuthConfig selects which SSH login methods sshd accepts. The zero value
+// means "not configured" and resolves to both methods enabled (sshd default).
+type SSHAuthConfig struct {
+	Pubkey   bool `json:"pubkey"`
+	Password bool `json:"password"`
+}
+
+func (c SSHAuthConfig) IsZero() bool {
+	return !c.Pubkey && !c.Password
+}
+
+// WithDefaults returns the effective config for unset values.
+func (c SSHAuthConfig) WithDefaults() SSHAuthConfig {
+	if c.IsZero() {
+		return SSHAuthConfig{Pubkey: true, Password: true}
+	}
+	return c
+}
+
 type Config struct {
 	UpdatedAt        time.Time        `json:"updated_at"`
 	RegistrationMode RegistrationMode `json:"registration_mode"`
 	DefaultGroups    []string         `json:"default_groups"`
+	// SSHAuth is the admin-selected SSH login policy (public key / password).
+	SSHAuth SSHAuthConfig `json:"ssh_auth"`
+	// SSHAuthError holds the last failure to apply SSHAuth to the host sshd.
+	SSHAuthError string `json:"ssh_auth_error,omitempty"`
 	// LumgrWhatEdits stores the markdown shown on the Personal Settings page
 	LumgrWhatEdits string        `json:"lumgr_user_notice,omitempty"`
 	ResmonConfig   resmon.Config `json:"resmon_config"`
@@ -75,7 +98,32 @@ func (s *Store) Get() (Config, error) {
 	} else {
 		cfg.ResmonConfig = cfg.ResmonConfig.WithDefaults()
 	}
+	cfg.SSHAuth = cfg.SSHAuth.WithDefaults()
 	return cfg, nil
+}
+
+// SetSSHAuth stores the SSH login methods. At least one must stay enabled.
+func (s *Store) SetSSHAuth(auth SSHAuthConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if auth.IsZero() {
+		return errors.New("at least one SSH login method must be enabled")
+	}
+
+	cfg, _ := s.getLocked()
+	cfg.UpdatedAt = time.Now().UTC()
+	cfg.SSHAuth = auth
+	return s.saveLocked(cfg)
+}
+
+// SetSSHAuthError records whether the stored SSHAuth was applied to the host sshd.
+func (s *Store) SetSSHAuthError(msg string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, _ := s.getLocked()
+	cfg.SSHAuthError = msg
+	return s.saveLocked(cfg)
 }
 
 func (s *Store) SetResmonConfig(rc resmon.Config) error {
@@ -152,6 +200,7 @@ func (s *Store) getLocked() (Config, error) {
 	} else {
 		cfg.ResmonConfig = cfg.ResmonConfig.WithDefaults()
 	}
+	cfg.SSHAuth = cfg.SSHAuth.WithDefaults()
 	return cfg, nil
 }
 

@@ -18,5 +18,15 @@ services:
       - /etc/shells:/etc/shells:ro # Available shells
       - /etc/os-release:/etc/os-release:ro # OS info
       - /etc/hostname:/etc/hostname:ro # Hostname
+      - /etc/ssh:/etc/ssh # sshd config (SSH login methods)
       - /proc:/host/proc:ro # Required for resmon (system resource monitor) - read-only host /proc
+    # Required for "SSH Login Methods" (admin settings): lumgr edits the host
+    # sshd config and reloads sshd inside the host namespaces.
+    pid: host
+    cap_add:
+      - SYS_ADMIN
+      - SYS_PTRACE
+    # The default AppArmor profile (Ubuntu) blocks entering host namespaces.
+    security_opt:
+      - apparmor=unconfined
     restart: always
